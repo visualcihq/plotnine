@@ -1,0 +1,49 @@
+# Runs the image comparison tests and sends every plot they draw
+# (tests/result_images) to VisualCI, which compares each one with the approved
+# version and shows what changed for review. This demo runs the stat and a few
+# geom tests (DEMO_TESTS) to keep it small; run them all to send every plot.
+name: VisualCI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.14'
+      - name: Install Packages
+        run: |
+          uv sync
+          uv pip install --resolution=highest -e ".[extra,test]"
+      # VisualCI judges the plots, so a plot over the tolerance doesn't stop
+      # them being sent
+      - name: Run the image tests
+        run: |
+          DEMO_TESTS=$(ls tests/test_stat_*.py; ls tests/test_geom_*.py | grep -E 'test_geom_(qq|crossbar|errorbar|linerange|boxplot|violin)')
+          uv run pytest -n auto $DEMO_TESTS || echo "Some plots differ from their baseline images"
+      - name: Collect the plots
+        run: |
+          mkdir visualci-out
+          for f in tests/result_images/*/*.png; do
+            case "$f" in *-expected.png|*-failed-diff.png) continue;; esac
+            d=$(basename "$(dirname "$f")")
+            cp "$f" "visualci-out/${d}__$(basename "$f")"
+          done
+          ls visualci-out | wc -l
+      - uses: DocSpring/visualci/clients/github-action@v0.2.32
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          upload: visualci-out
